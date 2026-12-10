@@ -1,0 +1,98 @@
+name: build-simple-live-cast
+
+# 构建 Simple Live 投屏版（DLNA 双向）：发送端 + 接收端 + FLV->TS 中继
+# push 到 main 自动跑，也可在 Actions 页面手动 Run workflow。
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  PATCH_URL: https://paste.c-net.org/SuedePledged
+  PATCH_SHA256: cdce612c6211eb98b29d0d211f79338a4817e5d77e4c8951507cb80baf34cb00
+  UPSTREAM: https://github.com/xiaoyaocz/dart_simple_live.git
+
+jobs:
+  build:
+    runs-on: macos-14
+    timeout-minutes: 120
+    steps:
+      - name: 拉取补丁并校验 sha256
+        run: |
+          for i in 1 2 3 4 5; do
+            if curl -fsSL --retry 2 --max-time 120 "$PATCH_URL" -o cast.patch; then
+              echo "downloaded $(wc -c < cast.patch) bytes"; break
+            fi
+            sleep 5
+          done
+          echo "$PATCH_SHA256  cast.patch" | shasum -a 256 -c -
+
+      - name: 拉取上游源码
+        run: git clone --depth 1 "$UPSTREAM" src
+
+      - name: 应用投屏补丁
+        run: |
+          cd src
+          git apply --check ../cast.patch
+          git apply ../cast.patch
+          git diff --stat HEAD | tail -3
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: 环境版本
+        run: |
+          flutter --version
+          xcodebuild -version
+          pod --version
+
+      - name: 拉依赖
+        working-directory: src/simple_live_app
+        run: flutter pub get
+
+      - name: 静态检查（不阻断构建，日志随 release 上传）
+        working-directory: src/simple_live_app
+        run: flutter analyze --no-pub 2>&1 | tee ../../analyze.log || true
+
+      - name: 构建（无签名）
+        working-directory: src/simple_live_app
+        run: |
+          set -o pipefail
+          flutter build ios --release --no-codesign 2>&1 | tee ../../build.log
+
+      - name: 打包 IPA
+        run: |
+          mkdir -p dist/Payload
+          cp -R src/simple_live_app/build/ios/iphoneos/Runner.app dist/Payload/Runner.app
+          rm -rf dist/Payload/Runner.app/_CodeSignature
+          cd dist && zip -qry SimpleLive-Cast.ipa Payload
+          ls -lh SimpleLive-Cast.ipa
+
+      - name: 发布 Release（成功给 IPA，失败给日志）
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="build-${GITHUB_RUN_NUMBER}"
+          {
+            echo "Simple Live 投屏版自动构建"
+            echo
+            echo "- run: ${GITHUB_RUN_NUMBER}"
+            echo "- commit: ${GITHUB_SHA}"
+            echo "- 产物: SimpleLive-Cast.ipa（无签名，TrollStore / SideStore / Sideloadly 安装）"
+            echo "- 功能: 直播间投屏到电视（DLNA）+ 手机接收投屏 + FLV 实时转 TS 中继"
+            echo
+            echo "### flutter analyze 摘要"
+            echo '```'
+            head -n 60 analyze.log 2>/dev/null || echo "(无 analyze 输出)"
+            echo '```'
+          } > notes.md
+          gh release create "$TAG" --title "投屏版 $TAG" --notes-file notes.md || true
+          for f in dist/SimpleLive-Cast.ipa cast.patch analyze.log build.log; do
+            if [ -f "$f" ]; then gh release upload "$TAG" "$f" --clobber || true; fi
+          done
