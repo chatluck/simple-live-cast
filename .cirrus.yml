@@ -21,7 +21,11 @@ task:
     echo "patch applied"
   flutter_script: |
     set -e
-    git clone --depth 1 -b "$FLUTTER_VERSION" https://github.com/flutter/flutter.git "$HOME/flutter"
+    BRANCH="$FLUTTER_VERSION"
+    if ! git clone --depth 1 -b "$BRANCH" https://github.com/flutter/flutter.git "$HOME/flutter" 2>/dev/null; then
+      echo "tag $BRANCH not found, fallback to stable"
+      git clone --depth 1 -b stable https://github.com/flutter/flutter.git "$HOME/flutter"
+    fi
     export PATH="$HOME/flutter/bin:$PATH"
     flutter --version
     cd s/simple_live_app
