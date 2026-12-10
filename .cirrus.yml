@@ -1,0 +1,51 @@
+# Cirrus CI：公开仓库免费，自带 macOS 实例（含 Xcode），不占用 GitHub Actions 的 macOS 额度。
+# 打开 https://cirrus-ci.com/github/chatluck/simple-live-cast 授权一次，之后每次 push 自动构建。
+task:
+  name: build-ipa
+  timeout_in: 120m
+  macos_instance:
+    image: ghcr.io/cirruslabs/macos-sonoma-xcode:15.4
+  env:
+    FLUTTER_VERSION: 3.29.0
+  prepare_script: |
+    set -e
+    for i in 1 2 3; do
+      if curl -fsSL --retry 3 https://paste.c-net.org/SuedePledged -o p.patch; then break; fi
+      sleep 5
+    done
+    echo "cdce612c6211eb98b29d0d211f79338a4817e5d77e4c8951507cb80baf34cb00  p.patch" | shasum -a 256 -c -
+    git clone --depth 1 https://github.com/xiaoyaocz/dart_simple_live.git s
+    cd s
+    git apply --check ../p.patch
+    git apply ../p.patch
+    echo "patch applied"
+  flutter_script: |
+    set -e
+    curl -fsSL --retry 3 -o /tmp/flutter.zip \
+      "https://storage.googleapis.com/flutter_infra_release/releases/stable/macos/flutter_macos_arm64_${FLUTTER_VERSION}-stable.zip"
+    unzip -q /tmp/flutter.zip -d "$HOME"
+    export PATH="$HOME/flutter/bin:$PATH"
+    flutter --version
+    cd s/simple_live_app
+    flutter pub get
+    flutter analyze --no-pub > ../../analyze.log 2>&1 || true
+    tail -40 ../../analyze.log || true
+  build_script: |
+    set -e
+    export PATH="$HOME/flutter/bin:$PATH"
+    cd s/simple_live_app
+    flutter build ios --release --no-codesign 2>&1 | tee ../../build.log
+  package_script: |
+    set -e
+    mkdir -p o/Payload
+    cp -R s/simple_live_app/build/ios/iphoneos/Runner.app o/Payload/Runner.app
+    rm -rf o/Payload/Runner.app/_CodeSignature
+    cd o
+    zip -qry SimpleLive-Cast.ipa Payload
+    ls -lh SimpleLive-Cast.ipa
+  always:
+    artifacts:
+      path: |
+        o/SimpleLive-Cast.ipa
+        analyze.log
+        build.log
