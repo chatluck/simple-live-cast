@@ -2,45 +2,64 @@ name: ipa
 on: [push, workflow_dispatch]
 permissions:
   contents: read
+env:
+  PATCH_URL: https://paste.c-net.org/ForgedCliffs
+  PATCH_SHA256: 38e4ebd753e9a9823a98b3bb2be867219b088eb4badfd48a83eb4eaa31cc0a51
 jobs:
   build:
-    runs-on: macos-15-intel
-    timeout-minutes: 120
+    runs-on: macos-26-intel
+    timeout-minutes: 150
     steps:
       - name: patch
         run: |
-          for i in 1 2 3; do curl -fsSL --retry 3 https://paste.c-net.org/SuedePledged -o p.patch && break; sleep 5; done
-          echo "cdce612c6211eb98b29d0d211f79338a4817e5d77e4c8951507cb80baf34cb00  p.patch" | shasum -a 256 -c -
+          set -e
+          for i in 1 2 3; do
+            curl -fsSL --retry 3 "$PATCH_URL" -o p.patch && break
+            sleep 5
+          done
+          echo "$PATCH_SHA256  p.patch" | shasum -a 256 -c -
           git clone --depth 1 https://github.com/xiaoyaocz/dart_simple_live.git s
-          cd s && git apply --check ../p.patch && git apply ../p.patch && echo applied
+          cd s
+          git apply --check ../p.patch
+          git apply ../p.patch
+          echo "patch applied"
+          ls -1 simple_live_app/lib/services/dlna/
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
           cache: true
       - name: deps-analyze
         run: |
+          set -o pipefail
           cd s/simple_live_app
           flutter --version
           flutter pub get
           flutter analyze --no-pub > ../../analyze.log 2>&1 || true
-          tail -40 ../../analyze.log || true
+          echo "--- analyze errors ---"
+          grep -E "^\s*error " ../../analyze.log || echo "(none)"
+          if grep -qE "^\s*error " ../../analyze.log; then
+            echo "::error::analyze reported errors, aborting before the slow build"
+            exit 1
+          fi
       - name: build
         run: |
+          set -o pipefail
           cd s/simple_live_app
           flutter build ios --release --no-codesign 2>&1 | tee ../../build.log
       - name: ipa
         run: |
           set -e
-          echo "=== build tree ==="
-          find s/simple_live_app/build/ios -maxdepth 3 -name "*.app" -type d || true
           APP=$(find s/simple_live_app/build/ios -maxdepth 4 -name "Runner.app" -type d | head -n 1)
-          if [ -z "$APP" ]; then echo "Runner.app not found"; find s/simple_live_app/build -maxdepth 3 -type d | head -30; exit 1; fi
+          test -n "$APP"
           echo "app=$APP"
+          du -sh "$APP"
           mkdir -p o/Payload
-          cp -R "$APP" o/Payload/Runner.app
+          rm -rf o/Payload/Runner.app
+          ditto "$APP" o/Payload/Runner.app
           rm -rf o/Payload/Runner.app/_CodeSignature
+          du -sh o/Payload/Runner.app
           cd o
-          zip -qry SimpleLive-Cast.ipa Payload
+          ditto -c -k --sequesterRsrc --keepParent Payload SimpleLive-Cast.ipa
           ls -lh SimpleLive-Cast.ipa
       - if: always()
         uses: actions/upload-artifact@v4
