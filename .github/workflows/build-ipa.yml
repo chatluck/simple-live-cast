@@ -1,0 +1,45 @@
+name: ipa
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-14
+    timeout-minutes: 120
+    steps:
+      - name: patch
+        run: |
+          for i in 1 2 3; do curl -fsSL --retry 3 https://paste.c-net.org/SuedePledged -o p.patch && break; sleep 5; done
+          echo "cdce612c6211eb98b29d0d211f79338a4817e5d77e4c8951507cb80baf34cb00  p.patch" | shasum -a 256 -c -
+          git clone --depth 1 https://github.com/xiaoyaocz/dart_simple_live.git s
+          cd s && git apply --check ../p.patch && git apply ../p.patch && echo applied
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: deps-analyze
+        run: |
+          cd s/simple_live_app
+          flutter --version
+          flutter pub get
+          flutter analyze --no-pub > ../../analyze.log 2>&1 || true
+          tail -40 ../../analyze.log || true
+      - name: build
+        run: |
+          cd s/simple_live_app
+          flutter build ios --release --no-codesign 2>&1 | tee ../../build.log
+      - name: ipa
+        run: |
+          mkdir -p o/Payload
+          cp -R s/simple_live_app/build/ios/iphoneos/Runner.app o/Payload/Runner.app
+          rm -rf o/Payload/Runner.app/_CodeSignature
+          cd o && zip -qry SimpleLive-Cast.ipa Payload && ls -lh SimpleLive-Cast.ipa
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: SimpleLive-Cast
+          path: |
+            o/SimpleLive-Cast.ipa
+            analyze.log
+            build.log
+          if-no-files-found: warn
