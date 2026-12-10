@@ -30,10 +30,18 @@ jobs:
           flutter build ios --release --no-codesign 2>&1 | tee ../../build.log
       - name: ipa
         run: |
+          set -e
+          echo "=== build tree ==="
+          find s/simple_live_app/build/ios -maxdepth 3 -name "*.app" -type d || true
+          APP=$(find s/simple_live_app/build/ios -maxdepth 4 -name "Runner.app" -type d | head -n 1)
+          if [ -z "$APP" ]; then echo "Runner.app not found"; find s/simple_live_app/build -maxdepth 3 -type d | head -30; exit 1; fi
+          echo "app=$APP"
           mkdir -p o/Payload
-          cp -R s/simple_live_app/build/ios/iphoneos/Runner.app o/Payload/Runner.app
+          cp -R "$APP" o/Payload/Runner.app
           rm -rf o/Payload/Runner.app/_CodeSignature
-          cd o && zip -qry SimpleLive-Cast.ipa Payload && ls -lh SimpleLive-Cast.ipa
+          cd o
+          zip -qry SimpleLive-Cast.ipa Payload
+          ls -lh SimpleLive-Cast.ipa
       - if: always()
         uses: actions/upload-artifact@v4
         with:
