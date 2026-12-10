@@ -21,9 +21,7 @@ task:
     echo "patch applied"
   flutter_script: |
     set -e
-    curl -fsSL --retry 3 -o /tmp/flutter.zip \
-      "https://storage.googleapis.com/flutter_infra_release/releases/stable/macos/flutter_macos_arm64_${FLUTTER_VERSION}-stable.zip"
-    unzip -q /tmp/flutter.zip -d "$HOME"
+    git clone --depth 1 -b "$FLUTTER_VERSION" https://github.com/flutter/flutter.git "$HOME/flutter"
     export PATH="$HOME/flutter/bin:$PATH"
     flutter --version
     cd s/simple_live_app
